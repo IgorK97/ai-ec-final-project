@@ -17,6 +17,7 @@ export interface Example {
 
 export interface HistoryItem {
   id: string;
+  folder?: string;
   task: string;
   created_at: string;
   status: string;
@@ -103,6 +104,7 @@ export interface TicketPayload {
 
 export interface RunView {
   id: string;
+  folder?: string;
   task: string;
   status: 'running' | 'awaiting_confirm' | 'done' | 'error';
   events: Ev[];

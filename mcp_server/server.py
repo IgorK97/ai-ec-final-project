@@ -60,10 +60,7 @@ _write_lock = threading.Lock()
 
 
 def _norm(value: str) -> str:
-    """Нормализация кода: пробелы → дефис, латиница-двойники → кириллица, регистр.
-
-    (Дублирует backend/app/guards.py::norm — это два разных контура, общего пакета нет намеренно.)
-    """
+    """Нормализация кода: пробелы → дефис, латиница-двойники → кириллица, регистр."""
     lat_to_cyr = str.maketrans("ABCEHKMOPTXYabcehkmoptxy", "АВСЕНКМОРТХУавсенкмортху")
     return (value or "").strip().replace(" ", "-").translate(lat_to_cyr).casefold()
 

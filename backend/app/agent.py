@@ -34,6 +34,7 @@ from .llm import (
     system_message,
     user_message,
 )
+from .errors import describe_exc
 from .mcp_client import open_session
 from .package import write_package
 from .runs import Run
@@ -381,14 +382,14 @@ def _thread_main(run: Run) -> None:
             log.error("run %s failed: %s", run.id, traceback.format_exc())
             run.status = "error"
             run.stats["stop"] = "ошибка"
-            run.error = str(exc)
+            run.error = describe_exc(exc)
             if not run.answer:
-                run.answer = f"Ошибка выполнения: {exc}"
-            run.emit("error", text=str(exc))
+                run.answer = f"Ошибка выполнения: {run.error}"
+            run.emit("error", text=run.error)
         finally:
             try:
                 run.refused = None if run.ticket else refusal_reason(run)
-                run.package = write_package(config.OUTBOX_DIR / run.id, run.snapshot())
+                run.package = write_package(config.OUTBOX_DIR / run.folder, run.snapshot())
             except Exception:  # noqa: BLE001
                 log.exception("package write failed for %s", run.id)
             run.finish()

@@ -243,10 +243,10 @@ export class AppComponent implements OnInit {
       trace: this.api.file(item.id, 'trace.json'),
     }).subscribe({
       next: (f) => {
-        const trace = JSON.parse(f.trace) as { task: string; events: Ev[]; stats: Stats; answer: string | null; situation: RunView['situation'] };
+        const trace = JSON.parse(f.trace) as { folder?: string; task: string; events: Ev[]; stats: Stats; answer: string | null; situation: RunView['situation'] };
         const ticket = JSON.parse(f.ticket) as { created: boolean; refusal?: { reason: string } } & Record<string, unknown>;
         this.run.set({
-          id: item.id, task: trace.task, status: 'done', events: trace.events, answer: trace.answer, stats: trace.stats, pending: null,
+          id: item.id, folder: trace.folder ?? item.folder, task: trace.task, status: 'done', events: trace.events, answer: trace.answer, stats: trace.stats, pending: null,
           ticket: ticket.created ? ticket : null, refused: ticket.created ? null : (ticket.refusal ?? null), situation: trace.situation,
         });
         this.files.set(f);

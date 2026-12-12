@@ -77,7 +77,7 @@ def require_code_from_task(task: str, equipment_id: str, data_dir: Path) -> dict
             ),
             "blocked_code": equipment_id,
         }
-    key = _norm(equipment_id)
+    key = norm(equipment_id)
     registry = load_registry(data_dir)
     canonical = registry.get(key)
     if canonical is None:

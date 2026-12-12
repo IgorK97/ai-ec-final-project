@@ -14,7 +14,7 @@ export interface PackageFiles {
   template: `
     <section class="pkg">
       <header>
-        <h3>Пакет результата <code>outbox/{{ runId() }}/</code></h3>
+        <h3>Пакет результата <code>outbox/{{ folder() || runId() }}/</code></h3>
         <div class="dl">
           @for (f of fileNames; track f) {
             <a class="btn ghost sm" [href]="'/api/runs/' + runId() + '/files/' + f + '?download=true'">⬇ {{ f }}</a>
@@ -89,6 +89,7 @@ export interface PackageFiles {
 })
 export class PackageViewComponent {
   runId = input.required<string>();
+  folder = input<string>('');
   files = input<PackageFiles | null>(null);
   tab = signal<'note' | 'ticket' | 'trace'>('note');
   fileNames = ['shift_note.md', 'ticket.json', 'trace.json'];

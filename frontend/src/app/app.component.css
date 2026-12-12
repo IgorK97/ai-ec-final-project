@@ -40,6 +40,8 @@ code { font-family: ui-monospace, Menlo, monospace; }
 .bar { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
 .fill { height: 100%; background: var(--accent); transition: width .3s; }
 .fill.full { background: var(--warn); }
+.banner.err { background: var(--bad-soft); color: var(--bad); }
+.banner pre { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; font: 13px/1.4 ui-monospace, Menlo, monospace; }
 .banner { display: flex; gap: 10px; background: var(--warn-soft); color: var(--warn); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
 
 .answer { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 14px; padding: 14px 16px; }

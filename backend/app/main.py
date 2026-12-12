@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from . import config
 from .agent import launch
+from .errors import describe_exc
 from .mcp_client import open_session
 from .package import PACKAGE_FILES
 from .runs import RUNS, Run
@@ -35,6 +36,23 @@ app = FastAPI(title="ПромТех — помощник смены", version="1
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 RUN_ID_RE = re.compile(r"^[0-9a-f]{10}$")
+# папка пакета: 2026-12-12_23-41-05_<id>; старые папки без даты (просто <id>) тоже читаются
+FOLDER_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_)?([0-9a-f]{10})$")
+
+
+def _run_dir(run_id: str):
+    """Папка пакета по id прогона (или None)."""
+    if not RUN_ID_RE.match(run_id):
+        return None
+    run = RUNS.get(run_id)
+    if run and (config.OUTBOX_DIR / run.folder).is_dir():
+        return config.OUTBOX_DIR / run.folder
+    if config.OUTBOX_DIR.exists():
+        for d in config.OUTBOX_DIR.iterdir():
+            m = FOLDER_RE.match(d.name)
+            if d.is_dir() and m and m.group(1) == run_id:
+                return d
+    return None
 
 
 class StartRequest(BaseModel):
@@ -61,7 +79,7 @@ async def _ping_mcp() -> dict:
             async with open_session() as mcp:
                 return {"ok": True, "tools": [t.name for t in mcp.tools]}
     except Exception as exc:  # noqa: BLE001
-        return {"ok": False, "error": str(exc)[:200]}
+        return {"ok": False, "error": describe_exc(exc, 300)}
 
 
 @app.get("/api/health")
@@ -145,13 +163,15 @@ def history(limit: int = 40):
     if config.OUTBOX_DIR.exists():
         for d in config.OUTBOX_DIR.iterdir():
             trace = d / "trace.json"
-            if d.is_dir() and RUN_ID_RE.match(d.name) and trace.exists():
+            m = FOLDER_RE.match(d.name)
+            if d.is_dir() and m and trace.exists():
                 try:
                     t = json.loads(trace.read_text(encoding="utf-8"))
                 except Exception:  # noqa: BLE001
                     continue
-                items[d.name] = {
-                    "id": d.name,
+                items[m.group(1)] = {
+                    "id": m.group(1),
+                    "folder": d.name,
                     "task": t.get("task"),
                     "created_at": t.get("created_at"),
                     "status": t.get("status"),
@@ -164,6 +184,7 @@ def history(limit: int = 40):
         if run.id not in items:
             items[run.id] = {
                 "id": run.id,
+                "folder": run.folder,
                 "task": run.task,
                 "created_at": run.created_at,
                 "status": run.status,
@@ -178,9 +199,10 @@ def history(limit: int = 40):
 
 @app.get("/api/runs/{run_id}/files/{name}")
 def package_file(run_id: str, name: str, download: bool = False):
-    if not RUN_ID_RE.match(run_id) or name not in PACKAGE_FILES:
+    run_dir = _run_dir(run_id)
+    if run_dir is None or name not in PACKAGE_FILES:
         raise HTTPException(404, "нет такого файла")
-    path = config.OUTBOX_DIR / run_id / name
+    path = run_dir / name
     if not path.exists():
         raise HTTPException(404, "пакет ещё не записан")
     headers = {"Content-Disposition": f'attachment; filename="{run_id}-{name}"'} if download else {}

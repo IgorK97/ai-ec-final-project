@@ -1,4 +1,4 @@
-"""Пакет результата на диске: outbox/<run_id>/{ticket.json, shift_note.md, trace.json}.
+"""Пакет результата на диске: outbox/<ГГГГ-ММ-ДД_ЧЧ-ММ-СС>_<run_id>/{ticket.json, shift_note.md, trace.json}.
 
 Сменный лист собирается хостом из того, что РЕАЛЬНО вернули инструменты (статус, документы,
 номер заявки), а не из слов модели: итог модели вынесен в отдельный раздел.
@@ -229,6 +229,7 @@ def write_package(outbox_dir: Path, run: dict) -> dict[str, Any]:
 
     trace = {
         "run_id": run["id"],
+        "folder": run.get("folder"),
         "task": run["task"],
         "created_at": run.get("created_at"),
         "status": run.get("status"),

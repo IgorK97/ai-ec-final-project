@@ -70,6 +70,10 @@
         <div class="banner">⚠️ <div><b>Источники расходятся.</b> @for (c of conflicts(); track c) { <div>{{ c }}</div> } Решение остаётся за человеком.</div></div>
       }
 
+      @if (r.error || r.status === 'error') {
+        <div class="banner err">❌ <div><b>Ошибка выполнения</b><pre>{{ r.error || 'Причина неизвестна — см. логи backend' }}</pre></div></div>
+      }
+
       <app-timeline [groups]="groups()" [maxSteps]="maxSteps()" />
 
       @if (r.answer) {
@@ -85,7 +89,7 @@
       }
 
       @if (files(); as f) {
-        <app-package-view [runId]="r.id" [files]="f" />
+        <app-package-view [runId]="r.id" [folder]="r.folder ?? ''" [files]="f" />
       }
       @if (r.pending; as p) {
         <app-confirm-dialog [pending]="p" (decide)="decide($event)" />
