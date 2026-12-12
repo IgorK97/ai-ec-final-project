@@ -1,12 +1,7 @@
 """RAG-слой MCP-сервера: нарезка корпуса, индекс в Qdrant, семантический поиск.
 
 Основа — корпусный код из эталонного бэкенда (та же multilingual MiniLM через
-fastembed/ONNX, что в Модуле 4). Отличия от эталона:
-
-* индекс версионируется отпечатком корпуса (fingerprint): изменили data/corpus —
-  при следующем старте автоматически строится новая коллекция, алиас переключается;
-* ничего не пишем в data/ (каталог смонтирован read-only);
-* имена коллекции/алиаса свои, чтобы не конфликтовать с другими проектами в том же Qdrant.
+fastembed/ONNX, что в Модуле 4)
 """
 
 from __future__ import annotations
@@ -62,7 +57,9 @@ _ready = False
 
 def chunk_text(text: str, size: int, overlap: int) -> list[str]:
     if overlap >= size:
-        raise ValueError("overlap должен быть меньше size, иначе шаг окна будет нулевым")
+        raise ValueError(
+            "overlap должен быть меньше size, иначе шаг окна будет нулевым"
+        )
     step = size - overlap
     chunks: list[str] = []
     start = 0
@@ -108,7 +105,9 @@ def _chunk_id(record: dict, chunk_no: int) -> str:
 def _build_chunks(records: list[dict]) -> list[dict]:
     chunks: list[dict] = []
     for record in records:
-        for chunk_no, piece in enumerate(chunk_text(record["text"], CHUNK_SIZE, OVERLAP)):
+        for chunk_no, piece in enumerate(
+            chunk_text(record["text"], CHUNK_SIZE, OVERLAP)
+        ):
             chunks.append(
                 {
                     "id": _chunk_id(record, chunk_no),
@@ -174,13 +173,21 @@ def _switch_alias(client: QdrantClient, collection: str) -> None:
     ops = []
     if _alias_target(client):
         ops.append(DeleteAliasOperation(delete_alias=DeleteAlias(alias_name=ALIAS)))
-    ops.append(CreateAliasOperation(create_alias=CreateAlias(collection_name=collection, alias_name=ALIAS)))
+    ops.append(
+        CreateAliasOperation(
+            create_alias=CreateAlias(collection_name=collection, alias_name=ALIAS)
+        )
+    )
     client.update_collection_aliases(change_aliases_operations=ops)
 
 
 def _drop_old_collections(client: QdrantClient, keep: int) -> None:
     ours = sorted(
-        (c.name for c in client.get_collections().collections if c.name.startswith(COLLECTION_PREFIX)),
+        (
+            c.name
+            for c in client.get_collections().collections
+            if c.name.startswith(COLLECTION_PREFIX)
+        ),
     )
     current = _alias_target(client)
     for name in ours[:-keep]:
@@ -203,10 +210,17 @@ def _build_index(client: QdrantClient, data_dir: Path, collection: str) -> int:
         vectors_config=VectorParams(size=len(vectors[0]), distance=Distance.COSINE),
     )
     for field in ("type", "doc_id", "equipment"):
-        client.create_payload_index(collection_name=collection, field_name=field, field_schema=PayloadSchemaType.KEYWORD)
+        client.create_payload_index(
+            collection_name=collection,
+            field_name=field,
+            field_schema=PayloadSchemaType.KEYWORD,
+        )
     client.upsert(
         collection_name=collection,
-        points=[PointStruct(id=c["id"], vector=v, payload=c["payload"]) for c, v in zip(chunks, vectors)],
+        points=[
+            PointStruct(id=c["id"], vector=v, payload=c["payload"])
+            for c, v in zip(chunks, vectors)
+        ],
         wait=True,
     )
     return len(chunks)
@@ -279,11 +293,20 @@ def search(question: str, data_dir: Path, top_k: int = TOP_K) -> dict:
     if not _ready:
         ensure_index(data_dir)
     vector = _embed([q])[0]
-    hits = _get_client().query_points(collection_name=ALIAS, query=vector, limit=max(1, min(top_k, 8))).points
+    hits = (
+        _get_client()
+        .query_points(collection_name=ALIAS, query=vector, limit=max(1, min(top_k, 8)))
+        .points
+    )
 
     filtered = [h for h in hits if (h.score or 0) >= MIN_SCORE]
     if not filtered:
-        return {"ok": True, "answer": "", "sources": [], "note": "В корпусе нет релевантных фрагментов"}
+        return {
+            "ok": True,
+            "answer": "",
+            "sources": [],
+            "note": "В корпусе нет релевантных фрагментов",
+        }
 
     snippets: list[str] = []
     sources: list[dict] = []

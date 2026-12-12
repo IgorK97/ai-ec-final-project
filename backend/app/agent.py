@@ -11,7 +11,7 @@
   запись (create_ticket) → пауза до явного подтверждения человека (в UI); (именно человек должен подтвердить создание заявки)
 
   последний шаг → инструменты отключаются, модель обязана дать итог; если часть кодов из
-  обращения не проверена — честно пишем «остановлено по лимиту».
+  обращения не проверена — честно пишем "остановлено по лимиту".
 """
 
 from __future__ import annotations
@@ -389,7 +389,9 @@ def _thread_main(run: Run) -> None:
         finally:
             try:
                 run.refused = None if run.ticket else refusal_reason(run)
-                run.package = write_package(config.OUTBOX_DIR / run.folder, run.snapshot())
+                run.package = write_package(
+                    config.OUTBOX_DIR / run.folder, run.snapshot()
+                )
             except Exception:  # noqa: BLE001
                 log.exception("package write failed for %s", run.id)
             run.finish()

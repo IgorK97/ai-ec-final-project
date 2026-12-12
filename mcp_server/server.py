@@ -11,7 +11,6 @@ Tools:
   create_ticket         — ЗАПИСЬ: создаёт заявку. Подтверждение человека обеспечивает хост (backend);
                           сервер дополнительно валидирует реестр и приоритет.
 
-Каждый вызов пишется в журнал аудита outbox/mcp_audit.jsonl.
 """
 
 from __future__ import annotations
@@ -87,7 +86,7 @@ def _audit(tool: str, args: dict, result: dict) -> None:
         }
         with (OUTBOX_DIR / "mcp_audit.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    except Exception:  # noqa: BLE001 — аудит не должен ронять инструмент
+    except Exception:
         log.exception("audit write failed")
 
 
@@ -143,7 +142,7 @@ def search_docs(question: str, top_k: int = 3) -> dict:
     """
     try:
         result = rag.search(question, DATA_DIR, top_k=top_k)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log.exception("search failed")
         result = {
             "ok": False,
@@ -216,14 +215,14 @@ def main() -> None:
     try:
         report = rag.ensure_index(DATA_DIR)
         log.info("RAG index: %s", report)
-    except Exception:  # noqa: BLE001
+    except Exception:
         # Сервер всё равно поднимется: поиск повторит попытку и вернёт ok:false, а не уронит цикл агента.
         log.exception(
             "Не удалось подготовить индекс при старте — повторим при первом поиске"
         )
 
     # Сервер доступен только во внутренней сети compose (порт наружу не публикуется),
-    # поэтому защиту от DNS-rebinding по Host-заголовку отключаем: хост обращается как http://mcp:8001.
+    # поэтому защиту от DNS-rebinding по Host-заголовку не нужен: хост обращается как http://mcp:8001.
     app.run(
         "streamable-http",
         host=HOST,

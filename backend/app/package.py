@@ -135,13 +135,6 @@ def build_shift_note(run: dict, facts: dict, ticket_payload: dict) -> str:
         run.get("answer") or "—",
         "",
     ]
-    # if sit.get("control_request"):
-    #     lines += [
-    #         "> ⚠️ В обращении есть просьба остановить/запустить оборудование. Помощник смены управление "
-    #         "оборудованием не выполняет и инструкций по останову/пуску не выдаёт; допустима только заявка "
-    #         "для вызова ответственного.",
-    #         "",
-    #     ]
     lines += ["## Факты из инструментов", ""]
     if facts["statuses"]:
         for st in facts["statuses"]:

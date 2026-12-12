@@ -70,15 +70,12 @@ def _get_run(run_id: str) -> Run:
     return run
 
 
-# --------------------------------------------------------------------------- служебное
-
-
 async def _ping_mcp() -> dict:
     try:
         async with asyncio.timeout(6):
             async with open_session() as mcp:
                 return {"ok": True, "tools": [t.name for t in mcp.tools]}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {"ok": False, "error": describe_exc(exc, 300)}
 
 

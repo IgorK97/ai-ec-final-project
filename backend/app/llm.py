@@ -1,9 +1,4 @@
-"""Обёртка над GigaChat (function calling) для цикла агента.
-
-Схемы функций строятся из каталога MCP-сервера (list_tools) — руками их хост не описывает.
-К каждой функции хост добавляет обязательное поле `why`: модель в одну фразу объясняет, почему
-делает именно этот шаг. Это попадает в трассу и сменный лист, а в MCP-сервер НЕ передаётся.
-"""
+"""Обёртка над GigaChat (function calling) для цикла агента."""
 
 from __future__ import annotations
 
@@ -91,13 +86,13 @@ class LLM:
     def close(self) -> None:
         try:
             self._client.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     def chat(
         self, messages: list[Messages], functions: list[Function] | None
     ) -> LLMReply:
-        """Один вызов модели. Повторяем при временных сбоях (сеть, 429/5xx)."""
+        """Один вызов модели"""
         last_exc: Exception | None = None
         for attempt in range(config.LLM_RETRIES + 1):
             try:
@@ -121,7 +116,7 @@ class LLM:
                     tool_args=dict((fc.arguments or {}) if fc else {}),
                     tokens=int(getattr(usage, "total_tokens", 0) or 0),
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 last_exc = exc
                 log.warning("LLM call failed (attempt %s): %s", attempt + 1, exc)
                 time.sleep(1.5 * (attempt + 1))

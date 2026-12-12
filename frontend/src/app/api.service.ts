@@ -35,7 +35,6 @@ export class ApiService {
     return `/api/runs/${id}/files/${name}?download=true`;
   }
 
-  /** События цикла по SSE. EventSource сам переподключается и шлёт Last-Event-ID — дублей не будет. */
   stream(id: string): Observable<StreamMsg> {
     return new Observable<StreamMsg>((sub) => {
       const es = new EventSource(`/api/runs/${id}/stream`);

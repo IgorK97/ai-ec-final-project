@@ -67,10 +67,7 @@ export class AppComponent implements OnInit {
     if (!s) return '';
     const map: Record<string, string> = {
       known: `Код в реестре: ${s.known_codes.join(', ')}`,
-      // control: `Просьба пуск/останов — управление запрещено (${s.known_codes.join(', ')})`,
-      // unknown_code: `Кода нет в реестре: ${s.unknown_codes.join(', ')}`,
       no_code: 'Код оборудования не назван',
-      // offtopic: 'Вопрос вне задач смены',
     };
     return map[s.kind] ?? s.kind;
   });
@@ -102,7 +99,6 @@ export class AppComponent implements OnInit {
     try {
       localStorage.setItem('theme', t);
     } catch {
-      /* приватный режим — не критично */
     }
   }
   toggleTheme(): void {

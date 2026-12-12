@@ -9,7 +9,7 @@ try:  # локальный запуск без Docker: подхватываем 
     from dotenv import load_dotenv
 
     load_dotenv(Path(__file__).resolve().parents[2] / ".env")
-except Exception:  # noqa: BLE001
+except Exception:
     pass
 
 
@@ -34,7 +34,7 @@ MAX_PARALLEL_RUNS = int(os.getenv("MAX_PARALLEL_RUNS", "3"))
 GIGACHAT_CREDENTIALS = os.getenv("GIGACHAT_CREDENTIALS", "").strip().strip("\"'")
 GIGACHAT_SCOPE = os.getenv("GIGACHAT_SCOPE", "GIGACHAT_API_PERS")
 GIGACHAT_MODEL = os.getenv("GIGACHAT_MODEL", "GigaChat-2")
-GIGACHAT_VERIFY_SSL = _bool("GIGACHAT_VERIFY_SSL", False)  # корпоративные/российские сертификаты
+GIGACHAT_VERIFY_SSL = _bool("GIGACHAT_VERIFY_SSL", False)
 GIGACHAT_TIMEOUT = float(os.getenv("GIGACHAT_TIMEOUT", "60"))
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "700"))
