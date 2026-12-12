@@ -11,4 +11,3 @@ python eval/run_eval.py --only A-NM205,C-no-code,F-stop-ELOU,H-P7
 #   outbox/demo/C-no-code/...   outbox/demo/F-stop-ELOU/...   outbox/demo/H-P7/...
 ```
 
-Пакеты не сгенерированы заранее намеренно: они должны быть результатом реального прогона с вашим ключом и данными.

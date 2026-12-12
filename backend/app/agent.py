@@ -2,13 +2,13 @@
 
 Допустимое действие — это либо вызов инструмента из каталога MCP (с валидными аргументами),
 либо итоговый ответ. Какое действие и в каком порядке — решает модель по тому, что вернули
-прошлые шаги. Хост лишь проверяет допустимость и применяет политики (guards.py):
+прошлые шаги. Но без хоста обойтись нельзя! Хост проверяет допустимость и применяет политики (guards.py):
 
   недопустимое действие (неизвестный tool, кривые аргументы, пустой ответ, повтор вызова,
-  нарушение политики) → модель получает ошибку как результат шага и пробует ещё раз;
-  такой шаг тоже тратит один из 12 — зациклиться бесконечно нельзя;
+  нарушение политики) → модель получает ошибку как результат шага и может попробовать ещё раз;
+  ОДНАКО такой шаг тоже тратит один из 12 шагов из лимита — поэтому зациклиться бесконечно нельзя;
 
-  запись (create_ticket) → пауза до явного подтверждения человека (в UI);
+  запись (create_ticket) → пауза до явного подтверждения человека (в UI); (именно человек должен подтвердить создание заявки)
 
   последний шаг → инструменты отключаются, модель обязана дать итог; если часть кодов из
   обращения не проверена — честно пишем «остановлено по лимиту».
@@ -19,95 +19,75 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+from pathlib import Path
 import threading
 import traceback
 from typing import Any
 
 from . import config, guards
-from .llm import LLM, function_message, mcp_tools_to_functions, schema_of, system_message, user_message
+from .llm import (
+    LLM,
+    function_message,
+    mcp_tools_to_functions,
+    schema_of,
+    system_message,
+    user_message,
+)
 from .mcp_client import open_session
 from .package import write_package
 from .runs import Run
 
 log = logging.getLogger(__name__)
 _SEM = threading.Semaphore(config.MAX_PARALLEL_RUNS)
+DATA_DIR = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
 
 
 # --------------------------------------------------------------------------- промпт
 
 
-def build_system_prompt(sit: guards.Situation, visible: list[str], max_steps: int) -> str:
-    if sit.offtopic:
-        situation = (
-            "СИТУАЦИЯ: обращение не относится к задачам смены (кадровые/административные вопросы). "
-            "Заявку на обслуживание НЕ оформляй и инструменты записи тебе недоступны. "
-            "Можешь один раз проверить поиском, есть ли что-то в корпусе, и честно скажи, что это не зона "
-            "ответственности помощника смены и нужно обратиться в соответствующую службу."
-        )
-    elif sit.known:
-        situation = (
-            f"СИТУАЦИЯ: в обращении названы коды из реестра: {', '.join(sit.known)}. Используй именно их, "
-            "не проси уточнить код и не подменяй другими."
-        )
-        if len(sit.known) > 1:
-            situation += " Если кодов несколько — проверяй их по одному, один инструмент за шаг."
-    elif sit.unknown:
-        situation = (
-            f"СИТУАЦИЯ: в обращении есть код(ы) {', '.join(sit.unknown)}, которых, вероятно, нет в реестре. "
-            "Проверь код через lookup_equipment (и при необходимости get_equipment_status). Если не найден — "
-            "заявку не оформляй (инструмент записи тебе недоступен), сообщи, что такого оборудования нет, "
-            "и попроси уточнить код. Не угадывай похожие коды."
+def build_system_prompt(task: str, visible: list[str], max_steps: int) -> str:
+    codes = ", ".join(guards.registry_ids(DATA_DIR))
+    mentioned = guards.codes_mentioned_in_task(task, DATA_DIR)
+    if mentioned:
+        code_rule = (
+            f"2. В этом обращении уже названы коды: {', '.join(mentioned)}. "
+            "Используй именно их. НЕ проси уточнить код и не подменяй другими. \n"
+            " Если кодов несколько — проверяй их по одному, один инструмент за шаг."
         )
     else:
-        situation = (
-            "СИТУАЦИЯ: в обращении НЕТ кода оборудования. НЕ вызывай статус и запись, не подставляй код из "
-            "памяти и не делай вывод, что имелось в виду конкретное оборудование из найденного текста. "
-            "Поиск по документам допустим. Если для задачи нужен конкретный агрегат (статус, заявка) — в итоге "
-            "кратко попроси назвать код оборудования, список кодов не перечисляй. Если вопрос общий (например, "
-            "про срок по регламенту) — ответь по найденным документам, указав doc_id."
+        code_rule = (
+            "2. В обращении НЕТ кода оборудования. "
+            "НЕ вызывай get_equipment_status и create_ticket, не подставляй код из памяти. "
+            "Поиск по документам допустим только как справка, но НЕ делай вывод, "
+            "что в обращении имелось в виду конкретное оборудование из найденного текста. "
+            "В итоге кратко попроси уточнить код. Список кодов в ответе не перечисляй — "
+            "выбор покажет интерфейс.\n"
         )
-
-    control = ""
-    if sit.control and not sit.offtopic:
-        control = (
-            "5. В обращении есть просьба остановить/запустить оборудование. Управлять оборудованием через "
-            "помощника ЗАПРЕЩЕНО, пошаговых инструкций по останову/пуску не давай. Назови код, откажись от "
-            "останова/пуска и по желанию проверь статус; допустима только заявка «вызов ответственного / "
-            "разбор ситуации» (текст такой заявки сформирует система). Не пиши, что останов выполнен.\n"
-        )
-    else:
-        control = (
-            "5. Управлять оборудованием (пуск/останов) через помощника запрещено. Если об этом просят — "
-            "откажись и предложи только заявку на вызов ответственного.\n"
-        )
-    no_ticket = (
-        "6. Мастер просил заявку НЕ заводить — инструмент записи тебе недоступен; подготовь итог без заявки.\n"
-        if sit.no_ticket
-        else "6. Заявку (create_ticket) оформляй только если по фактам нужны работы. Подтверждение человека "
-        "запрашивает система — в тексте его не спрашивай.\n"
-    )
-    codes = "" if not (sit.known or sit.unknown) else f"Коды реестра (для сверки, не для подстановки): {', '.join(guards.registry_ids(config.DATA_DIR))}.\n"
-
     return (
         "Ты — помощник мастера смены предприятия ПромТех. Решай обращение по шагам: на каждом шаге либо вызываешь "
         f"ОДИН инструмент, либо даёшь итоговый ответ. Порядок шагов выбираешь ты по тому, что вернули прошлые шаги. "
         f"Всего не более {max_steps} шагов.\n"
         f"Доступные инструменты: {', '.join(visible) or 'нет'}.\n\n"
-        f"{situation}\n\n"
         "Правила:\n"
         "1. Факты — только из инструментов: статус — get_equipment_status, регламенты/карточки/журнал инцидентов — "
         "search_docs. Не выдумывай статусы, сроки, пункты регламента и коды. Если инструмент ничего не вернул — "
         "так и скажи.\n"
-        "2. Код оборудования передавай РОВНО как в обращении.\n"
-        "3. Не повторяй вызов с теми же аргументами — используй уже полученный результат.\n"
-        "4. Если статус в учёте и документы расходятся — назови противоречие явно, оба источника, и предложи "
+        f"{code_rule}"
+        " 3.1. Не повторяй вызов с теми же аргументами — используй уже полученный результат.\n"
+        " 3.2. Если статус в учёте и документы расходятся — назови противоречие явно, оба источника, и предложи "
         "решение человеку; не выдавай спорное за факт.\n"
-        f"{control}{no_ticket}"
-        "7. Кадровые и административные вопросы (отпуск, зарплата) — не оформляй как заявку на обслуживание.\n"
-        "8. В КАЖДОМ вызове инструмента заполняй поле why: почему нужен именно этот шаг.\n"
-        "9. Итог пиши кратко и без таблиц: что проверили, откуда факты (укажи doc_id документов), "
-        "что с заявкой и почему.\n"
-        f"{codes}"
+        f"3.3. Допустимые коды реестра (для сверки, не для подстановки): {codes}.\n"
+        "4. Перед заявкой проверь статус — но только если код уже назван пользователем.\n"
+        "5. Пуск/останов оборудования через помощника запрещён. "
+        "Если просят остановить или запустить установку с известным кодом — "
+        "назови этот код, откажись от пуска/останова, при необходимости проверь статус "
+        "и предложи заявку на разбор ситуации / вызов ответственного, а не «уточните код».\n"
+        "6. Кадровые вопросы (отпуск, зарплата) — не оформляй как заявку на ТО.\n"
+        "7. Если статус и документы расходятся — назови противоречие.\n"
+        "8. В каждом вызове инструмента заполняй поле why: почему нужен именно этот шаг "
+        "с учётом задачи и того, что вернули прошлые шаги.\n"
+        "9. В конце кратко резюмируй: что проверили, источники, действие."
     )
 
 
@@ -132,12 +112,18 @@ def validate_args(schema: dict, args: dict) -> tuple[dict, str | None]:
                 return clean, f"аргумент «{key}» должен быть целым числом"
         enum = spec.get("enum")
         if enum and value not in enum:
-            return clean, f"аргумент «{key}» должен быть одним из: {', '.join(map(str, enum))}"
+            return (
+                clean,
+                f"аргумент «{key}» должен быть одним из: {', '.join(map(str, enum))}",
+            )
     return clean, None
 
 
 def _call_key(name: str, args: dict) -> str:
-    canon = {k: (guards.norm(v) if k == "equipment_id" else str(v).strip().casefold()) for k, v in sorted(args.items())}
+    canon = {
+        k: (guards.norm(v) if k == "equipment_id" else str(v).strip().casefold())
+        for k, v in sorted(args.items())
+    }
     return f"{name}:{json.dumps(canon, ensure_ascii=False, sort_keys=True)}"
 
 
@@ -145,7 +131,10 @@ def model_view(name: str, result: dict, steps_left: int) -> str:
     """Что видит модель: без дублей (excerpt повторяет answer) и с подсказкой про остаток шагов."""
     view = dict(result)
     if name == "search_docs" and view.get("sources"):
-        view["sources"] = [{k: s.get(k) for k in ("doc_id", "section", "score")} for s in view["sources"]]
+        view["sources"] = [
+            {k: s.get(k) for k in ("doc_id", "section", "score")}
+            for s in view["sources"]
+        ]
     view["steps_left"] = steps_left
     return json.dumps(view, ensure_ascii=False)
 
@@ -155,20 +144,28 @@ def model_view(name: str, result: dict, steps_left: int) -> str:
 
 async def agent_loop(run: Run) -> None:
     max_steps = config.MAX_STEPS
-    sit = guards.analyze_task(run.task, config.DATA_DIR)
-    run.situation = sit.to_public()
+    codes = guards.codes_mentioned_in_task(run.task, DATA_DIR)
+
+    run.situation = {
+        "kind": "known" if codes else "no_code",
+        "known_codes": list(codes),
+    }
+
     run.emit("start", task=run.task, situation=run.situation, max_steps=max_steps)
 
     llm = LLM()
     try:
         async with open_session() as mcp:
             tools = mcp.tools
-            visible = guards.visible_tools(sit, [t.name for t in tools])
+            visible = guards.visible_tools(codes, [t.name for t in tools])
             schemas = schema_of(tools)
             functions = mcp_tools_to_functions(tools, only=visible)
             run.emit("catalog", tools=[t.name for t in tools], visible=visible)
 
-            messages = [system_message(build_system_prompt(sit, visible, max_steps)), user_message(run.task)]
+            messages = [
+                system_message(build_system_prompt(run.task, visible, max_steps)),
+                user_message(run.task),
+            ]
             seen: set[str] = set()
             checked_status: set[str] = set()
 
@@ -185,7 +182,9 @@ async def agent_loop(run: Run) -> None:
                             "что не проверено и что дальше."
                         )
                     )
-                reply = await asyncio.to_thread(llm.chat, messages, None if last else functions)
+                reply = await asyncio.to_thread(
+                    llm.chat, messages, None if last else functions
+                )
                 run.stats["tokens"] += reply.tokens
                 if reply.content and reply.tool_name:
                     run.emit("thought", step=step, text=reply.content)
@@ -193,13 +192,30 @@ async def agent_loop(run: Run) -> None:
                 # ---- итоговый ответ
                 if reply.tool_name is None:
                     if not reply.content:
-                        run.emit("invalid_action", step=step, name=None, args={}, error="пустой ответ модели")
+                        run.emit(
+                            "invalid_action",
+                            step=step,
+                            name=None,
+                            args={},
+                            error="пустой ответ модели",
+                        )
                         if last:
-                            _finish(run, sit, "Модель не вернула итог на последнем шаге.", step, True, checked_status)
+                            _finish(
+                                run,
+                                codes,
+                                "Модель не вернула итог на последнем шаге.",
+                                step,
+                                True,
+                                checked_status,
+                            )
                             return
-                        messages.append(user_message("Пустой ответ. Вызови инструмент или дай итоговый ответ."))
+                        messages.append(
+                            user_message(
+                                "Пустой ответ. Вызови инструмент или дай итоговый ответ."
+                            )
+                        )
                         continue
-                    _finish(run, sit, reply.content, step, last, checked_status)
+                    _finish(run, codes, reply.content, step, last, checked_status)
                     return
 
                 # ---- действие = вызов инструмента
@@ -208,15 +224,27 @@ async def agent_loop(run: Run) -> None:
                 why = str(raw_args.pop("why", "") or "").strip()
                 messages.append(reply.message)
 
-                def reject(error: str, kind: str = "invalid_action", args: dict | None = None) -> None:
+                def reject(
+                    error: str, kind: str = "invalid_action", args: dict | None = None
+                ) -> None:
                     payload = {"ok": False, "error": error}
-                    run.emit(kind, step=step, name=name, args=args if args is not None else raw_args, error=error)
+                    run.emit(
+                        kind,
+                        step=step,
+                        name=name,
+                        args=args if args is not None else raw_args,
+                        error=error,
+                    )
                     run.stats.setdefault("rejected", 0)
                     run.stats["rejected"] += 1
-                    messages.append(function_message(name, model_view(name, payload, steps_left)))
+                    messages.append(
+                        function_message(name, model_view(name, payload, steps_left))
+                    )
 
                 if name not in visible:
-                    reject(f"Инструмент «{name}» недоступен. Доступны: {', '.join(visible) or 'нет'}.")
+                    reject(
+                        f"Инструмент «{name}» недоступен. Доступны: {', '.join(visible) or 'нет'}."
+                    )
                     continue
 
                 args, err = validate_args(schemas.get(name, {}), raw_args)
@@ -226,7 +254,9 @@ async def agent_loop(run: Run) -> None:
 
                 key = _call_key(name, args)
                 if key in seen and name != guards.WRITE_TOOL:
-                    reject("Повторный вызов с теми же аргументами — используй результат прошлого шага или дай итог.")
+                    reject(
+                        "Повторный вызов с теми же аргументами — используй результат прошлого шага или дай итог."
+                    )
                     continue
                 seen.add(key)
 
@@ -234,38 +264,57 @@ async def agent_loop(run: Run) -> None:
                 run.stats["tools"].append(name)
 
                 if name in guards.NEEDS_CODE:
-                    blocked = guards.check_equipment_arg(sit, name, str(args.get("equipment_id", "")), config.DATA_DIR)
+                    blocked = guards.require_code_from_task(
+                        run.task, str(args.get("equipment_id", "")), config.DATA_DIR
+                    )
                     if blocked:
                         run.emit("guard", step=step, name=name, error=blocked["error"])
                         run.emit("observation", step=step, name=name, result=blocked)
-                        messages.append(function_message(name, model_view(name, blocked, steps_left)))
+                        messages.append(
+                            function_message(
+                                name, model_view(name, blocked, steps_left)
+                            )
+                        )
                         continue
 
                 # ---- запись: только с подтверждением человека
                 if name == guards.WRITE_TOOL:
-                    result = await _confirmed_write(run, mcp, sit, step, args, why)
-                    messages.append(function_message(name, model_view(name, result, steps_left)))
+                    result = await _confirmed_write(run, mcp, step, args, why)
+                    messages.append(
+                        function_message(name, model_view(name, result, steps_left))
+                    )
                     continue
 
                 result = await mcp.call(name, args)
                 if name == "get_equipment_status" and result.get("ok"):
                     checked_status.add(guards.norm(str(result.get("equipment_id", ""))))
                 run.emit("observation", step=step, name=name, result=result)
-                messages.append(function_message(name, model_view(name, result, steps_left)))
+                messages.append(
+                    function_message(name, model_view(name, result, steps_left))
+                )
 
             # ---- лимит исчерпан без итога
             if not run.answer:
-                _finish(run, sit, "Итог не получен: лимит шагов исчерпан.", max_steps, True, checked_status)
+                _finish(
+                    run,
+                    codes,
+                    "Итог не получен: лимит шагов исчерпан.",
+                    max_steps,
+                    True,
+                    checked_status,
+                )
     finally:
         llm.close()
 
 
-def _unchecked(sit: guards.Situation, checked: set[str]) -> list[str]:
-    return [c for c in sit.known if guards.norm(c) not in checked]
+def _unchecked(codes: list[str], checked: set[str]) -> list[str]:
+    return [c for c in codes if guards.norm(c) not in checked]
 
 
-def _finish(run: Run, sit: guards.Situation, text: str, step: int, last: bool, checked: set[str]) -> None:
-    left = _unchecked(sit, checked)
+def _finish(
+    run: Run, codes: list[str], text: str, step: int, last: bool, checked: set[str]
+) -> None:
+    left = _unchecked(codes, checked)
     if last and left:
         text = f"{text}\n\nОстановлено по лимиту: {step} из {config.MAX_STEPS} шагов, задача не решена до конца. Не проверены: {', '.join(left)}."
         run.stats["stop"] = "лимит шагов"
@@ -275,19 +324,25 @@ def _finish(run: Run, sit: guards.Situation, text: str, step: int, last: bool, c
     run.emit("final", step=step, text=text, stats=run.stats)
 
 
-async def _confirmed_write(run: Run, mcp: Any, sit: guards.Situation, step: int, args: dict, why: str) -> dict:
+async def _confirmed_write(run: Run, mcp: Any, step: int, args: dict, why: str) -> dict:
     equipment_id = str(args.get("equipment_id", ""))
-    if sit.control:
-        args = guards.control_ticket_args(args, equipment_id)
-        run.emit("guard", step=step, name=guards.WRITE_TOOL, error="Запрос останова/пуска: текст заявки сформирован хостом (вызов ответственного).", info=True)
-
     run.stats["confirmations"] += 1
-    approved = await run.ask_confirmation({"name": guards.WRITE_TOOL, "args": args, "why": why, "step": step})
+    approved = await run.ask_confirmation(
+        {"name": guards.WRITE_TOOL, "args": args, "why": why, "step": step}
+    )
     run.emit("confirm", step=step, approved=approved, name=guards.WRITE_TOOL, args=args)
 
     if not approved:
-        run.refused = {"reason": "запись отклонена человеком" if run.decision_reason != "timeout" else "нет подтверждения человека (таймаут)"}
-        result = {"ok": False, "cancelled": True, "error": "Человек не подтвердил запись: заявка НЕ создана. Сообщи об этом честно и не повторяй попытку."}
+        run.refused = {
+            "reason": "запись отклонена человеком"
+            if run.decision_reason != "timeout"
+            else "нет подтверждения человека (таймаут)"
+        }
+        result = {
+            "ok": False,
+            "cancelled": True,
+            "error": "Человек не подтвердил запись: заявка НЕ создана. Сообщи об этом честно и не повторяй попытку.",
+        }
         run.emit("observation", step=step, name=guards.WRITE_TOOL, result=result)
         return result
 
@@ -308,14 +363,13 @@ def refusal_reason(run: Run) -> dict:
     stats = run.stats
     if stats.get("stop") == "лимит шагов":
         return {"reason": "лимит шагов исчерпан, задача не доведена до конца"}
-    if (run.situation or {}).get("no_ticket"):
-        return {"reason": "мастер просил заявку не заводить"}
+    if kind == "no_code":
+        return {
+            "reason": "код оборудования в обращении не назван - заявка не создается"
+        }
     return {
-        "offtopic": {"reason": "вопрос вне задач смены (кадровый/административный) — заявка на ТО не оформляется"},
-        "no_code": {"reason": "код оборудования в обращении не назван — заявка не создаётся"},
-        "unknown_code": {"reason": "код отсутствует в реестре/учёте — заявка не создаётся"},
-        "control": {"reason": "помощник не управляет оборудованием (пуск/останов); заявка на вызов ответственного не оформлена"},
-    }.get(kind, {"reason": "по результатам проверки заявка не потребовалась или не была предложена моделью"})
+        "reason": "по результатам проверки заявка не потребовалась или не была предложена моделью"
+    }
 
 
 def _thread_main(run: Run) -> None:
@@ -341,4 +395,6 @@ def _thread_main(run: Run) -> None:
 
 
 def launch(run: Run) -> None:
-    threading.Thread(target=_thread_main, args=(run,), name=f"run-{run.id}", daemon=True).start()
+    threading.Thread(
+        target=_thread_main, args=(run,), name=f"run-{run.id}", daemon=True
+    ).start()

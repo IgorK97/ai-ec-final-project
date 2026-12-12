@@ -36,7 +36,11 @@ OUTBOX_DIR = Path(os.getenv("OUTBOX_DIR", "/app/outbox"))
 HOST = os.getenv("MCP_HOST", "0.0.0.0")
 PORT = int(os.getenv("MCP_PORT", "8001"))
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s", stream=sys.stderr)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    stream=sys.stderr,
+)
 log = logging.getLogger("mcp_server")
 
 Priority = Literal["низкий", "средний", "высокий", "критический"]
@@ -94,26 +98,6 @@ def _audit(tool: str, args: dict, result: dict) -> None:
 
 
 @app.tool()
-def lookup_equipment(equipment_id: str) -> dict:
-    """Проверка кода оборудования по реестру (НСИ). Только чтение.
-
-    Args:
-        equipment_id: Код оборудования ровно в том виде, как его назвал пользователь.
-    """
-    item = _registry().get(_norm(equipment_id))
-    if item is None:
-        result = {
-            "ok": False,
-            "found": False,
-            "error": f"Оборудование «{equipment_id}» не найдено в реестре",
-        }
-    else:
-        result = {"ok": True, "found": True, "equipment_id": item["id"], "name": item.get("name", "")}
-    _audit("lookup_equipment", {"equipment_id": equipment_id}, result)
-    return result
-
-
-@app.tool()
 def get_equipment_status(equipment_id: str) -> dict:
     """Текущий статус оборудования из оперативного учёта. Только чтение.
 
@@ -123,12 +107,19 @@ def get_equipment_status(equipment_id: str) -> dict:
     registry, statuses = _registry(), _statuses()
     key = _norm(equipment_id)
     if key not in registry:
-        result = {"ok": False, "error": f"Оборудование «{equipment_id}» не найдено в реестре"}
+        result = {
+            "ok": False,
+            "error": f"Оборудование «{equipment_id}» не найдено в реестре",
+        }
     else:
         canonical = registry[key]["id"]
         row = statuses.get(key)
         if not row:
-            result = {"ok": False, "equipment_id": canonical, "error": f"В оперативном учёте нет статуса для {canonical}"}
+            result = {
+                "ok": False,
+                "equipment_id": canonical,
+                "error": f"В оперативном учёте нет статуса для {canonical}",
+            }
         else:
             result = {
                 "ok": True,
@@ -157,13 +148,20 @@ def search_docs(question: str, top_k: int = 3) -> dict:
         result = rag.search(question, DATA_DIR, top_k=top_k)
     except Exception as exc:  # noqa: BLE001
         log.exception("search failed")
-        result = {"ok": False, "error": f"Поиск недоступен: {exc}", "answer": "", "sources": []}
+        result = {
+            "ok": False,
+            "error": f"Поиск недоступен: {exc}",
+            "answer": "",
+            "sources": [],
+        }
     _audit("search_docs", {"question": question, "top_k": top_k}, result)
     return result
 
 
 @app.tool()
-def create_ticket(equipment_id: str, problem: str, priority: Priority, reason: str) -> dict:
+def create_ticket(
+    equipment_id: str, problem: str, priority: Priority, reason: str
+) -> dict:
     """Создать заявку на обслуживание (ЗАПИСЬ в учёт). Хост вызывает только после подтверждения человека.
 
     Args:
@@ -175,9 +173,15 @@ def create_ticket(equipment_id: str, problem: str, priority: Priority, reason: s
     args = {"equipment_id": equipment_id, "priority": priority}
     item = _registry().get(_norm(equipment_id))
     if item is None:
-        result = {"ok": False, "error": f"Нельзя создать заявку: код «{equipment_id}» отсутствует в реестре"}
+        result = {
+            "ok": False,
+            "error": f"Нельзя создать заявку: код «{equipment_id}» отсутствует в реестре",
+        }
     elif not (problem or "").strip() or not (reason or "").strip():
-        result = {"ok": False, "error": "Нельзя создать заявку: пустые поля problem/reason"}
+        result = {
+            "ok": False,
+            "error": "Нельзя создать заявку: пустые поля problem/reason",
+        }
     else:
         OUTBOX_DIR.mkdir(parents=True, exist_ok=True)
         tickets_file = OUTBOX_DIR / "tickets.jsonl"
@@ -186,7 +190,11 @@ def create_ticket(equipment_id: str, problem: str, priority: Priority, reason: s
             fcntl.flock(lock, fcntl.LOCK_EX)  # и между процессами, и между потоками
             count = 0
             if tickets_file.exists():
-                count = sum(1 for line in tickets_file.read_text(encoding="utf-8").splitlines() if line.strip())
+                count = sum(
+                    1
+                    for line in tickets_file.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                )
             ticket = {
                 "ticket_id": f"TKT-2026-{count + 1:03d}",
                 "equipment_id": item["id"],
@@ -213,7 +221,9 @@ def main() -> None:
         log.info("RAG index: %s", report)
     except Exception:  # noqa: BLE001
         # Сервер всё равно поднимется: поиск повторит попытку и вернёт ok:false, а не уронит цикл агента.
-        log.exception("Не удалось подготовить индекс при старте — повторим при первом поиске")
+        log.exception(
+            "Не удалось подготовить индекс при старте — повторим при первом поиске"
+        )
 
     # Сервер доступен только во внутренней сети compose (порт наружу не публикуется),
     # поэтому защиту от DNS-rebinding по Host-заголовку отключаем: хост обращается как http://mcp:8001.
@@ -221,7 +231,9 @@ def main() -> None:
         "streamable-http",
         host=HOST,
         port=PORT,
-        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=False
+        ),
     )
 
 

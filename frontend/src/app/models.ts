@@ -85,9 +85,9 @@ export interface Stats {
 export interface Situation {
   kind: string;
   known_codes: string[];
-  unknown_codes: string[];
-  control_request: boolean;
-  no_ticket: boolean;
+  // unknown_codes: string[];
+  // control_request: boolean;
+  // no_ticket: boolean;
 }
 
 export interface TicketPayload {
