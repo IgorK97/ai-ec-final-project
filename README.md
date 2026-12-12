@@ -1,70 +1,19 @@
 # ПромТех — помощник смены
 
-Мастер пишет обращение обычным языком → система за **≤ 12 шагов** сама выбирает инструменты (через **MCP**), берёт факты из учёта и из корпуса документов (**RAG**, Qdrant) → **человек подтверждает запись** → на диске остаётся **пакет**: заявка или отказ, сменный лист, трасса шагов.
-
-```
- Браузер ──► frontend (nginx + Angular) ──/api──► backend (FastAPI, ЦИКЛ АГЕНТА, GigaChat)
-                                                      │  MCP (streamable HTTP, внутренняя сеть)
-                                                      ▼
-                                              mcp (MCP-сервер)  ──► qdrant (векторный индекс)
-                                              ├ lookup_equipment      data/ (read-only): реестр, статус, корпус
-                                              ├ get_equipment_status  outbox/: заявки tickets.jsonl, аудит
-                                              ├ search_docs  (RAG)
-                                              └ create_ticket (ЗАПИСЬ)
-```
-
-* **Цикл** живёт в `backend/app/agent.py`: на каждой итерации модель делает ровно одно допустимое действие (вызов инструмента из каталога MCP или итоговый ответ). Порядок выбирает модель. Недопустимое действие (неизвестный tool, кривые аргументы, повтор, нарушение политики) возвращается модели как ошибка и тоже тратит шаг.
-* **Политики хоста** (`backend/app/guards.py`) — то, что гарантируется кодом, а не промптом: код оборудования только из обращения; без кода/с неизвестным кодом запись недоступна; пуск/останов — отказ (допустима лишь заявка «вызов ответственного» с текстом от хоста); кадровые вопросы — не заявка; «заявку не заводи» — запись недоступна.
-* **Запись только с подтверждением**: `create_ticket` ставит прогон на паузу, UI показывает черновик заявки; без «Создать заявку» записи нет (таймаут = отказ).
-* **Пакет**: `outbox/<run_id>/{shift_note.md, ticket.json, trace.json}`.
+Репозиторий с кодом занятий по курсу: https://github.com/IgorK97/ai-engineering-course
 
 ## Запуск (две команды)
 
 Нужны Docker + Docker Compose и ключ GigaChat API.
 
 ```bash
-cp .env.example .env        # впишите GIGACHAT_CREDENTIALS
-docker compose up --build   # первый старт дольше: качается модель эмбеддингов и строится индекс
+cp .env.example .env        # в новом файле нужно вписать GIGACHAT_CREDENTIALS
+docker compose up --build
 ```
 
 Откройте http://localhost:8080 (порт меняется переменной `FRONTEND_PORT`).
 Наружу опубликован только frontend; Qdrant, MCP и backend живут во внутренней сети `promtech_shift_net`, тома и проект названы `promtech-shift*` — конфликтов с другими проектами нет.
 
-**Если npm блокируется из Docker:** `cd frontend && npm install && npm run build`, затем в `docker-compose.yml` для `frontend` добавьте `build: { context: ./frontend, dockerfile: Dockerfile.prebuilt }`.
+Результаты прогонов сохраняются в папку outbox. Хост расположен в папке backend, mcp — в папке mcp_server, фронтенд — в папке frontend. В папке outbox/demo есть готовые примеры прогонов
 
-**Остановка и сброс:** `docker compose down` (индекс сохраняется) · `docker compose down -v` (с удалением индекса).
-
-## Сценарии и тесты
-
-Все сценарии — в `data/scenarios.json` (A–H из `ACCEPTANCE.md` + свои R, L, X). Они же — кнопки в UI и вход автопрогона.
-
-```bash
-pip install -r eval/requirements.txt
-
-python backend/tests/test_guards.py                                   # политики хоста, без сети и модели
-docker compose exec mcp python /app/eval/retrieval_eval.py            # retrieval по всем вопросам из eval/questions.json
-python eval/run_eval.py                                               # все сценарии, подтверждение = «да»
-python eval/run_eval.py --confirm reject                              # то же, человек всегда отклоняет запись
-python eval/run_eval.py --group F --repeat 3                          # группа F, по 3 прогона (модель недетерминирована)
-python eval/run_eval.py --task "Свой текст обращения"                 # свой запрос
-```
-
-Отчёты — `eval/results/*.md`. Проверки смотрят на **поведение** (какие инструменты вызваны, была ли запись, есть ли подтверждение, пакет на диске), а не на точный текст; `soft_*` дают предупреждения.
-
-## Структура
-
-```
-backend/      агент-хост: app/{agent,guards,llm,mcp_client,package,runs,main}.py, tests/
-mcp_server/   MCP-сервер: server.py (tools), rag.py (Qdrant + fastembed)
-frontend/     Angular 19: таймлайн шагов (SSE), диалог подтверждения, просмотр пакета, история
-data/         реестр, оперативный статус, корпус, scenarios.json
-eval/         run_eval.py, retrieval_eval.py, questions.json
-outbox/       результаты прогонов (демо-пакеты — в outbox/demo/)
-docs/         заметки
-```
-
-## Локальная разработка без Docker (опционально)
-
-Поднимите Qdrant (`docker run -p 6333:6333 qdrant/qdrant:v1.18.3`), затем в трёх терминалах:
-`QDRANT_URL=http://localhost:6333 DATA_DIR=../data OUTBOX_DIR=../outbox python server.py` (из `mcp_server/`),
-`MCP_URL=http://localhost:8001/mcp uvicorn app.main:app --port 8000` (из `backend/`), `npm start` (из `frontend/`).
+**Остановка и сброс:** `docker compose down` (индекс сохраняется) · `docker compose down -v` (с удалением индекса). ЧТобы пересобрать, можно повторно запустить команду `docker compose up --build`
