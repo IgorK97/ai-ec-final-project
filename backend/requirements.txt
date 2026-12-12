@@ -1,0 +1,5 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32
+python-dotenv>=1.0
+gigachat==0.1.39
+mcp==2.0.0

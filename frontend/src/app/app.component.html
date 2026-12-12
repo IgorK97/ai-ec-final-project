@@ -1,0 +1,101 @@
+<div class="shell">
+  <header class="top">
+    <div class="brand"><span class="logo">⚙️</span><div><b>ПромТех</b><small>помощник смены</small></div></div>
+    <div class="chips">
+      @if (health(); as h) {
+        <span class="chip" [class.ok]="h.model_key" [class.bad]="!h.model_key" title="Ключ GigaChat">{{ h.model_key ? '● Модель' : '● Нет ключа GIGACHAT_CREDENTIALS' }}</span>
+        <span class="chip" [class.ok]="h.mcp.ok" [class.bad]="!h.mcp.ok" [title]="h.mcp.error ?? 'MCP-сервер'">{{ h.mcp.ok ? '● MCP: ' + (h.mcp.tools?.length ?? 0) + ' tools' : '● MCP недоступен' }}</span>
+        <span class="chip">до {{ h.max_steps }} шагов</span>
+      } @else {
+        <span class="chip bad">● Backend недоступен</span>
+      }
+      <button class="btn ghost sm" (click)="toggleTheme()" [attr.aria-label]="'Тема'">{{ theme() === 'dark' ? '☀️' : '🌙' }}</button>
+    </div>
+  </header>
+
+  <aside class="side">
+    <section>
+      <h4>Примеры обращений</h4>
+      @for (g of exampleGroups(); track g.title) {
+        <div class="grp">{{ g.title }}</div>
+        @for (ex of g.items; track ex.id) {
+          <button class="ex" (click)="pick(ex)" [disabled]="busy()" [title]="ex.description">
+            <span class="gl">{{ ex.group }}</span><span>{{ ex.title }}</span>
+          </button>
+        }
+      }
+    </section>
+    <section>
+      <h4>История прогонов</h4>
+      @for (h of history(); track h.id) {
+        <button class="hist" (click)="open(h)" [disabled]="busy()">
+          <span class="ht">{{ h.task }}</span>
+          <span class="hm">
+            {{ h.steps ?? 0 }} шаг. · {{ h.ticket_created ? '🎫 заявка' : 'без заявки' }}@if (h.stop === 'лимит шагов') { · ⏱ лимит }
+          </span>
+        </button>
+      } @empty {
+        <p class="muted">Пока пусто</p>
+      }
+    </section>
+  </aside>
+
+  <main class="main">
+    <section class="composer">
+      <textarea rows="3" placeholder="Опишите обращение обычным языком… (Ctrl+Enter — запустить)" [value]="task()"
+        (input)="onInput($event)" (keydown)="onKey($event)" [disabled]="busy()"></textarea>
+      <div class="cbar">
+        <span class="muted">Система сама выберет инструменты и порядок шагов — не более {{ maxSteps() }}.</span>
+        <button class="btn primary" (click)="submit()" [disabled]="busy() || task().trim().length < 3 || !(health()?.ready)">
+          {{ busy() ? 'Выполняется…' : 'Запустить' }}
+        </button>
+      </div>
+      @if (health() && !health()?.ready) {
+        <p class="warnline">Система не готова: проверьте ключ GigaChat в <code>.env</code> и статус MCP-сервера.</p>
+      }
+      @if (error()) { <p class="errline">{{ error() }}</p> }
+    </section>
+
+    @if (run(); as r) {
+      <section class="runhead">
+        <div class="rh1">
+          <span class="status" [attr.data-s]="r.status">{{ statusTitle(r.status) }}</span>
+          @if (situationLabel()) { <span class="chip">{{ situationLabel() }}</span> }
+          <span class="muted">Шаг {{ currentStep() }}/{{ maxSteps() }} · токенов {{ r.stats.tokens }}</span>
+        </div>
+        <div class="bar"><div class="fill" [style.width.%]="progress()" [class.full]="progress() >= 100"></div></div>
+      </section>
+
+      @if (conflicts().length) {
+        <div class="banner">⚠️ <div><b>Источники расходятся.</b> @for (c of conflicts(); track c) { <div>{{ c }}</div> } Решение остаётся за человеком.</div></div>
+      }
+
+      <app-timeline [groups]="groups()" [maxSteps]="maxSteps()" />
+
+      @if (r.answer) {
+        <section class="answer" [class.limit]="r.stats.stop === 'лимит шагов'">
+          <h3>Итог помощника</h3>
+          <p>{{ r.answer }}</p>
+          @if (r.ticket) {
+            <div class="res ok">🎫 Заявка {{ r.ticket['ticket_id'] }} создана после подтверждения человека</div>
+          } @else if (r.status === 'done' && r.refused) {
+            <div class="res no">🚫 Заявка не создана: {{ r.refused.reason }}</div>
+          }
+        </section>
+      }
+
+      @if (files(); as f) {
+        <app-package-view [runId]="r.id" [files]="f" />
+      }
+      @if (r.pending; as p) {
+        <app-confirm-dialog [pending]="p" (decide)="decide($event)" />
+      }
+    } @else {
+      <section class="hello">
+        <h2>Закройте обращение мастера смены</h2>
+        <p>Задача обычным языком → инструменты через MCP (статус, реестр, RAG-поиск) → подтверждение записи человеком → пакет на диске: заявка или отказ, сменный лист, трасса шагов.</p>
+        <p class="muted">Выберите пример слева или напишите своё обращение.</p>
+      </section>
+    }
+  </main>
+</div>

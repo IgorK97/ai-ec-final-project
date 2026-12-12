@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+.angular/
+
+# результаты прогонов не коммитим; демо-пакеты в outbox/demo/ — коммитим
+outbox/*
+!outbox/.gitkeep
+!outbox/demo/
+eval/results/
